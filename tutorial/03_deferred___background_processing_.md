@@ -49,7 +49,7 @@ Depending on your server setup, the plugin uses one of two techniques:
   If FastCGI isn’t available, it tries to flush and close the connection using output buffering tricks. This works on most servers, but not *all*.
 
 - **Redis Queue (Advanced, see next chapter):**
-  For really big, robust setups, jobs can be added to a Redis queue and handled by dedicated background workers.
+  For really big, robust setups, jobs can be added to a Redis queue and handled by dedicated background workers. This is opt-in via the `all_sites_cron_use_redis_queue` filter.
 
 ### 3. **When Should I Use Deferred Mode?**
 

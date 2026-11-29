@@ -120,22 +120,35 @@ Here’s a friendly look at how batch processing is coded.
 
 ```php
 $batch_size = apply_filters( 'all_sites_cron_batch_size', 50 );
-$offset = 0;
+$max_sites  = apply_filters( 'all_sites_cron_number_of_sites', 1000 );
+$total      = 0;
+$offset     = 0;
 
-do {
-    $sites = get_sites([
-        'number' => $batch_size,
+while ( $total < $max_sites ) {
+    $number = min( $batch_size, $max_sites - $total ); // never overshoot the cap
+    $sites  = get_sites([
+        'number' => $number,
         'offset' => $offset,
         // ...other filters...
     ]);
-    // ...process each batch...
-    $offset += $batch_size;
-} while ( count($sites) === $batch_size );
+    if ( empty( $sites ) ) {
+        break;
+    }
+    // ...process each site, $total++ ...
+    $offset += $number;
+    if ( count( $sites ) < $number ) {
+        break; // last batch
+    }
+    if ( $lock && ! $lock->refresh() ) {
+        break; // another run took over the lock
+    }
+}
 ```
 
 **Explanation:**  
-- Gets a chunk (“batch”) of sites.
+- Gets a chunk (“batch”) of sites, never more than the remaining cap, so `all_sites_cron_number_of_sites` is exact.
 - Processes each batch.
+- Refreshes the execution lock between batches so a long run isn't treated as stale; stops if the lock was lost.
 - Moves the offset forward, repeats until done.
 
 ---

@@ -52,11 +52,18 @@ When you click "Activate" in WordPress, this runs:
 
 ```php
 function activation() {
-    // Remove any lock or history from old runs
+    reset_state(); // shared with deactivation, see below
+}
+
+function reset_state() {
+    ( new Lock() )->force_release();                   // the execution lock row
+    delete_site_transient( 'all_sites_cron_last_run_ts' ); // rate-limit marker
+    delete_site_transient( 'all_sites_cron_sites' );       // cached sites list
+
+    // Lock locations used before 2.3.0
+    wp_cache_delete( 'all_sites_cron_lock', 'all_sites_cron' );
     delete_site_transient( 'all_sites_cron_lock' );
-    delete_site_transient( 'all_sites_cron_last_run_ts' );
-    // Remove any cached sites list
-    delete_site_transient( 'all_sites_cron_sites' );
+    delete_site_transient( 'all_sites_cron_lock_timeout' );
 }
 ```
 > This ensures your cron jobs aren't stuck or blocked by leftovers from a previous install.
@@ -81,10 +88,7 @@ register_activation_hook( ALL_SITES_CRON_FILE, __NAMESPACE__ . '\\activation' );
 
 ```php
 function deactivation() {
-    // Remove all plugin transients
-    delete_site_transient( 'all_sites_cron_lock' );
-    delete_site_transient( 'all_sites_cron_last_run_ts' );
-    delete_site_transient( 'all_sites_cron_sites' );
+    reset_state(); // same cleanup as activation
 }
 ```
 > This means if you ever turn the plugin off then on again, it's like a clean slate.
@@ -115,6 +119,9 @@ function all_sites_cron_uninstall_cleanup() {
     delete_site_transient( 'all_sites_cron_last_run_ts' );
     delete_site_transient( 'all_sites_cron_sites' );
     delete_site_option( 'all_sites_cron_migrated_legacy_transients' );
+
+    // Remove the execution lock row (main site's options table, since 2.3.0)
+    delete_blog_option( get_main_site_id(), 'all_sites_cron_lock' );
 
     // Remove legacy and new transients, including timeouts
     // (for all previous plugin versions and naming!)
@@ -172,17 +179,19 @@ For those curious, here are the **key files and code snippets** (always shortene
 2. **Uninstall script:**  
    [`uninstall.php`](uninstall.php)
 
-**Activation and Deactivation are simple—just delete a few transients:**
+**Activation and Deactivation both call `reset_state()`:**
 
 ```php
-delete_site_transient( 'all_sites_cron_lock' );
-delete_site_transient( 'all_sites_cron_last_run_ts' );
-delete_site_transient( 'all_sites_cron_sites' );
+( new Lock() )->force_release();                       // execution lock row
+delete_site_transient( 'all_sites_cron_last_run_ts' ); // rate-limit marker
+delete_site_transient( 'all_sites_cron_sites' );       // cached sites list
+// ...plus the pre-2.3.0 lock locations
 ```
 
-**Uninstall also deletes migration flags and does a pattern search for legacy names:**
+**Uninstall also deletes the lock row, migration flags, and does a pattern search for legacy names:**
 
 ```php
+delete_blog_option( get_main_site_id(), 'all_sites_cron_lock' );
 delete_site_option( 'all_sites_cron_migrated_legacy_transients' );
 
 // For all old transients with "dss_cron" or "all_sites_cron" in their name:

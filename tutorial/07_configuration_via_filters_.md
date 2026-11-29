@@ -116,6 +116,12 @@ _Default is 0.01 (10 milliseconds); adjust as needed!_
 
 ### 5. Configure Redis Connection (Advanced)
 
+**First, turn the queue on.** It's opt-in (default `false` since 2.3.0) and needs a worker calling `/process-queue`:
+
+```php
+add_filter( 'all_sites_cron_use_redis_queue', '__return_true' );
+```
+
 **Want the plugin to use a different Redis host?**
 
 ```php

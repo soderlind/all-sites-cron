@@ -150,16 +150,16 @@ Below is a complete list of filters provided by the plugin (including Redis + le
 
 | Filter | Type | Default | Purpose | Since |
 |--------|------|---------|---------|-------|
-| [`all_sites_cron_rate_limit_seconds`](all-sites-cron.php#L377) | int | `60` | Cooldown between runs (rate limiting) | 1.2.0 |
-| [`all_sites_cron_number_of_sites`](all-sites-cron.php#L266) | int | `1000` | Max sites processed in one invocation | 1.0.7 (renamed 1.3.0) |
-| [`all_sites_cron_batch_size`](all-sites-cron.php#L265) | int | `50` | Sites processed per batch (memory control) | 1.3.0 |
-| [`all_sites_cron_request_timeout`](all-sites-cron.php#L264) | float | `0.01` | HTTP timeout per site cron dispatch (non-blocking) | 1.0.6 (renamed 1.3.0) |
-| [`all_sites_cron_use_redis_queue`](all-sites-cron.php#L150) | bool | `false` | Opt in to Redis queuing in deferred mode (requires a `/process-queue` worker) | 1.5.0 (opt-in since 2.3.0) |
-| [`all_sites_cron_redis_host`](all-sites-cron.php#L501) | string | `127.0.0.1` | Redis host for queue operations | 1.5.0 |
-| [`all_sites_cron_redis_port`](all-sites-cron.php#L502) | int | `6379` | Redis port | 1.5.0 |
-| [`all_sites_cron_redis_db`](all-sites-cron.php#L531) | int | `0` | Redis database index | 1.5.0 |
-| [`all_sites_cron_redis_queue_key`](all-sites-cron.php#L561) | string | `all_sites_cron:jobs` | Redis key (list) that stores queued jobs | 1.5.0 |
-| [`https_local_ssl_verify`](all-sites-cron.php#L290) | bool | `false` (contextual) | Core WP: SSL verification for local HTTP | (core) |
+| [`all_sites_cron_rate_limit_seconds`](all-sites-cron.php#L359) | int | `60` | Cooldown between runs (rate limiting) | 1.2.0 |
+| [`all_sites_cron_number_of_sites`](src/Cron_Runner.php#L52) | int | `1000` | Max sites processed in one invocation | 1.0.7 (renamed 1.3.0) |
+| [`all_sites_cron_batch_size`](src/Cron_Runner.php#L51) | int | `50` | Sites processed per batch (memory control) | 1.3.0 |
+| [`all_sites_cron_request_timeout`](src/Cron_Runner.php#L50) | float | `0.01` | HTTP timeout per site cron dispatch (non-blocking) | 1.0.6 (renamed 1.3.0) |
+| [`all_sites_cron_use_redis_queue`](all-sites-cron.php#L189) | bool | `false` | Opt in to Redis queuing in deferred mode (requires a `/process-queue` worker) | 1.5.0 (opt-in since 2.3.0) |
+| [`all_sites_cron_redis_host`](src/Redis_Queue.php#L231) | string | `127.0.0.1` | Redis host for queue operations | 1.5.0 |
+| [`all_sites_cron_redis_port`](src/Redis_Queue.php#L232) | int | `6379` | Redis port | 1.5.0 |
+| [`all_sites_cron_redis_db`](src/Redis_Queue.php#L233) | int | `0` | Redis database index | 1.5.0 |
+| [`all_sites_cron_redis_queue_key`](src/Redis_Queue.php#L44) | string | `all_sites_cron:jobs` | Redis key (list) that stores queued jobs | 1.5.0 |
+| [`https_local_ssl_verify`](src/Cron_Runner.php#L53) | bool | `false` (contextual) | Core WP: SSL verification for local HTTP | (core) |
 
 > Notes:
 > * `https_local_ssl_verify` is a **WordPress core filter**, not defined by this plugin; we simply honor it when dispatching non‑blocking HTTP requests. See core docs for broader usage.

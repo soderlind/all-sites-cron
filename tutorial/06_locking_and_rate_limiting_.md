@@ -202,8 +202,13 @@ function check_rate_limit() {
 }
 ```
 **Explanation:**  
-- Checks when the last job ran.
+- Checks when the last job started.
 - Blocks repeated jobs until the cooldown expires.
+
+The marker (`all_sites_cron_last_run_ts`) is set when a run is **accepted**, not when it finishes:
+- Synchronous and deferred runs set it as they start.
+- Redis-queued runs set it when the job is queued; the worker does not restart it.
+- If no site was hit (no public sites, or an error before the first request), the marker is cleared so you can retry immediately.
 
 ---
 
@@ -220,7 +225,8 @@ function check_rate_limit() {
 - Increase the cooldown period in your site’s code (see the filter example above).
 
 **To fix stuck locks:**
-- If jobs get "stuck" with a persistent lock, simply deactivate/re-activate the plugin.
+- Locks are released on shutdown (even after a fatal error) and become stale after 5 minutes (`ALL_SITES_CRON_LOCK_TIMEOUT`), so they rarely stick.
+- To clear one immediately, deactivate/re-activate the plugin.
 
 **For debugging:**
 - Locked or rate-limited responses always get a clear message (JSON or plain text for GitHub Actions).

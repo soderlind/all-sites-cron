@@ -51,8 +51,8 @@ Let's break down what makes Redis Queuing different and why it's powerful:
 - Multiple workers = faster and safer processing.
 
 ### 4. **Automatic Fallback**
-- If Redis isn't available, the plugin automatically falls back to the regular background method.
-- **No extra setup** unless you want the full benefits of Redis!
+- If the queue is enabled but Redis isn't reachable, the plugin logs it and falls back to the regular background method.
+- Nothing is queued unless you opt in with the `all_sites_cron_use_redis_queue` filter.
 
 ---
 

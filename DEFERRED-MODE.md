@@ -273,7 +273,7 @@ jobs:
 **Symptom:** Cron doesn't complete on all sites
 
 **Solutions:**
-1. Increase PHP timeout in php.ini:
+1. The plugin raises the PHP time limit to the lock timeout (300 s) for every run. If your host blocks `set_time_limit()`, increase it in php.ini:
    ```ini
    max_execution_time = 300
    ```
@@ -301,8 +301,8 @@ jobs:
 
 1. **Authentication (v2.0.0):** Optionally protect endpoints with a shared-secret token — see [Authentication](README.md#-authentication-optional)
 2. **No Additional Risk:** Deferred mode uses same permissions as synchronous mode
-3. **Rate Limiting:** Still applies (60-second default cooldown)
-4. **Request Locking:** Atomic lock prevents concurrent executions
+3. **Rate Limiting:** Still applies (60-second default cooldown, starting when the run is accepted)
+4. **Request Locking:** Atomic, owner-aware lock prevents concurrent executions and is released even if the background run dies
 5. **Log Monitoring:** Background execution is logged for auditing
 
 ## Future Enhancements
