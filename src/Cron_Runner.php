@@ -14,6 +14,13 @@ namespace Soderlind\Multisite\AllSitesCron;
 class Cron_Runner {
 
 	/**
+	 * Sites dispatched by the current/last run_all_sites() call.
+	 *
+	 * @var int
+	 */
+	private int $dispatched = 0;
+
+	/**
 	 * Run wp-cron on every public, non-archived, non-deleted, non-spam site.
 	 *
 	 * Uses batched get_sites() queries to keep memory usage bounded.
@@ -36,8 +43,9 @@ class Cron_Runner {
 			];
 		}
 
-		$errors      = [];
-		$total_count = 0;
+		$errors           = [];
+		$total_count      = 0;
+		$this->dispatched = 0;
 		$lock_lost   = false;
 		$timeout     = get_filter( 'all_sites_cron_request_timeout', 'dss_cron_request_timeout', ALL_SITES_CRON_DEFAULT_TIMEOUT );
 		$batch_size  = max( 1, (int) apply_filters( 'all_sites_cron_batch_size', ALL_SITES_CRON_DEFAULT_BATCH_SIZE ) );
@@ -83,6 +91,7 @@ class Cron_Runner {
 				}
 
 				$total_count++;
+				$this->dispatched = $total_count;
 			}
 
 			$offset += $number;
@@ -149,11 +158,13 @@ class Cron_Runner {
 	 * released from a shutdown handler, so a fatal error or max_execution_time
 	 * doesn't leave it stuck until it goes stale.
 	 *
-	 * @param int  $timestamp GMT timestamp of the originating request (used for logging only).
-	 * @param Lock $lock      Held lock instance; always released before returning.
+	 * @param int  $timestamp    GMT timestamp of the originating request (used for logging only).
+	 * @param Lock $lock         Held lock instance; always released before returning.
+	 * @param bool $mark_started Start the rate-limit cooldown now. Pass false for queued
+	 *                           jobs, whose cooldown started when the job was accepted.
 	 * @return array Execution result.
 	 */
-	public function execute_and_cleanup( int $timestamp, Lock $lock ): array {
+	public function execute_and_cleanup( int $timestamp, Lock $lock, bool $mark_started = true ): array {
 		register_shutdown_function( [ $lock, 'release' ] );
 
 		// Give the run as long as the lock lives, and no longer.
@@ -162,7 +173,9 @@ class Cron_Runner {
 		}
 
 		try {
-			mark_run_started();
+			if ( $mark_started ) {
+				mark_run_started();
+			}
 
 			$result = $this->run_all_sites( $lock );
 
@@ -187,10 +200,16 @@ class Cron_Runner {
 		} catch ( \Throwable $e ) {
 			$error_code = 'EXCEPTION_' . $e->getCode();
 			error_log( sprintf( '[All Sites Cron] Exception (Code: %s): %s', $error_code, $e->getMessage() ) );
+
+			// Failed before any site was hit: allow an immediate retry.
+			if ( 0 === $this->dispatched ) {
+				clear_run_marker();
+			}
+
 			return [
 				'success'    => false,
 				'message'    => 'Internal error: ' . $e->getMessage(),
-				'count'      => 0,
+				'count'      => $this->dispatched,
 				'error_code' => $error_code,
 			];
 		} finally {

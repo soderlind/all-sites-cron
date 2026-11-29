@@ -321,7 +321,8 @@ function rest_process_queue(): \WP_REST_Response {
 	}
 
 	$runner = new Cron_Runner();
-	$result = $runner->execute_and_cleanup( $job[ 'timestamp' ], $lock );
+	// Cooldown was already started when the job was accepted by /run.
+	$result = $runner->execute_and_cleanup( $job[ 'timestamp' ], $lock, false );
 
 	$error_code = $result[ 'error_code' ] ?? '';
 	$status     = ! empty( $result[ 'success' ] ) ? 200 : ( 'PARTIAL_FAILURE' === $error_code ? 207 : 500 );

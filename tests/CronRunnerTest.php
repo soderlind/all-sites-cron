@@ -135,8 +135,71 @@ class CronRunnerTest extends TestCase {
 	}
 
 	// ------------------------------------------------------------------
+	// execute_and_cleanup — rate-limit marker lifecycle
+	// ------------------------------------------------------------------
+
+	public function test_queued_run_does_not_restart_cooldown(): void {
+		$this->stubSuccessfulRun();
+		Functions\expect( 'set_site_transient' )->never();
+
+		( new Cron_Runner() )->execute_and_cleanup( time(), $this->heldLock(), false );
+	}
+
+	public function test_exception_before_dispatch_clears_marker(): void {
+		Functions\when( 'is_multisite' )->justReturn( true );
+		Functions\when( 'home_url' )->justReturn( 'https://example.com/' );
+		Functions\when( 'set_site_transient' )->justReturn( true );
+		Functions\when( 'get_sites' )->alias( fn() => throw new \RuntimeException( 'db down' ) );
+		Functions\expect( 'delete_site_transient' )->once()->with( 'all_sites_cron_last_run_ts' );
+
+		$result = ( new Cron_Runner() )->execute_and_cleanup( time(), $this->heldLock() );
+
+		$this->assertFalse( $result[ 'success' ] );
+		$this->assertSame( 0, $result[ 'count' ] );
+	}
+
+	public function test_exception_after_dispatch_keeps_marker(): void {
+		Functions\when( 'is_multisite' )->justReturn( true );
+		Functions\when( 'home_url' )->justReturn( 'https://example.com/' );
+		Functions\when( 'set_site_transient' )->justReturn( true );
+		Functions\when( 'get_sites' )->justReturn( [
+			$this->createMockSite( 'https://a.example.com' ),
+			$this->createMockSite( 'https://b.example.com' ),
+		] );
+		$calls = 0;
+		Functions\when( 'wp_remote_post' )->alias(
+			function () use ( &$calls ) {
+				if ( ++$calls > 1 ) {
+					throw new \RuntimeException( 'boom' );
+				}
+				return [];
+			}
+		);
+		Functions\expect( 'delete_site_transient' )->never();
+
+		$result = ( new Cron_Runner() )->execute_and_cleanup( time(), $this->heldLock() );
+
+		$this->assertFalse( $result[ 'success' ] );
+		$this->assertSame( 1, $result[ 'count' ] );
+	}
+
+	// ------------------------------------------------------------------
 	// Helper
 	// ------------------------------------------------------------------
+
+	private function stubSuccessfulRun(): void {
+		Functions\when( 'is_multisite' )->justReturn( true );
+		Functions\when( 'home_url' )->justReturn( 'https://example.com/' );
+		Functions\when( 'wp_remote_post' )->justReturn( [] );
+		Functions\when( 'get_sites' )->justReturn( [ $this->createMockSite( 'https://example.com' ) ] );
+	}
+
+	private function heldLock(): \Soderlind\Multisite\AllSitesCron\Lock {
+		Functions\when( 'get_main_site_id' )->justReturn( 1 );
+		$lock = new \Soderlind\Multisite\AllSitesCron\Lock( 300, new \Soderlind\Multisite\AllSitesCron\Tests\FakeLockDb() );
+		$this->assertTrue( $lock->acquire() );
+		return $lock;
+	}
 
 	/**
 	 * Create a mock site object with a __get method (mimics WP_Site).
