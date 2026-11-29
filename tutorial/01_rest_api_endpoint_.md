@@ -161,7 +161,7 @@ The main logic lives in the plugin’s main code ([see: all-sites-cron.php](all-
 
    ```php
    foreach ( $sites as $site ) {
-      $cron_url = $site_url . '/wp-cron.php?doing_wp_cron=...';
+      $cron_url = $site_url . '/wp-cron.php'; // no doing_wp_cron key: core takes its own per-site lock
       wp_remote_post( $cron_url, [ 'timeout' => ..., 'blocking' => false ] );
    }
    ```

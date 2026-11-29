@@ -2,7 +2,7 @@
 
 ## Overview
 
-When deferred mode (`?defer=1`) is enabled, All Sites Cron can automatically use Redis as a job queue if Redis is available. This provides a more robust and scalable solution compared to the FastCGI connection-close method.
+When deferred mode (`?defer=1`) is enabled, All Sites Cron can use Redis as a job queue. This is **opt-in** (since 2.3.0) because queued jobs only run when a worker calls `/process-queue`. This provides a more robust and scalable solution compared to the FastCGI connection-close method.
 
 
 ## When should I use Redis?
@@ -15,9 +15,9 @@ Use Redis if you have:
 
 Otherwise the [FastCGI method](https://github.com/soderlind/all-sites-cron/blob/main/DEFERRED-MODE.md) works great!
 
-If using `?defer=1`, and don't want to use Redis
+To enable the Redis queue (only after setting up a [worker](#worker-setup)):
 ```php
-add_filter( 'all_sites_cron_use_redis_queue', '__return_false' );
+add_filter( 'all_sites_cron_use_redis_queue', '__return_true' );
 ```
 
 
@@ -27,7 +27,8 @@ add_filter( 'all_sites_cron_use_redis_queue', '__return_false' );
 - **Scalability**: Multiple worker processes can consume jobs from the queue
 - **Visibility**: You can monitor queue length and processing status
 - **Decoupling**: Web requests complete instantly while workers process jobs independently
-- **Retry Logic**: Failed jobs are automatically re-queued (up to 3 attempts) before being discarded
+- **No lost jobs**: The worker acquires the lock *before* popping, so a busy lock leaves the job in the queue
+- **Coalescing**: Only one job is kept pending; extra triggers while one is queued are not duplicated
 
 ## Requirements
 
@@ -54,7 +55,7 @@ When you call the endpoint with `?defer=1`:
 curl "https://example.com/wp-json/all-sites-cron/v1/run?defer=1"
 ```
 
-**If Redis is available:**
+**If the Redis queue is enabled and Redis is available:**
 - Job is pushed to Redis queue (`all_sites_cron:jobs`)
 - Immediate HTTP 202 response: `"Cron job queued to Redis for background processing"`
 - Lock is released immediately
@@ -100,12 +101,12 @@ add_filter( 'all_sites_cron_redis_db', function() {
 });
 ```
 
-### Option 3: Disable Redis Queue
+### Option 3: Enable the Redis Queue
 
-To force the FastCGI method even if Redis is available:
+The queue is off by default. Enable it once a worker is in place:
 
 ```php
-add_filter( 'all_sites_cron_use_redis_queue', '__return_false' );
+add_filter( 'all_sites_cron_use_redis_queue', '__return_true' );
 ```
 
 ## Worker Setup
@@ -355,7 +356,7 @@ add_filter( 'all_sites_cron_batch_size', function() {
 Redis queue support makes deferred mode more robust and scalable:
 
 1. **Enable deferred mode**: Add `?defer=1` to your endpoint URL
-2. **Redis auto-detection**: Plugin automatically uses Redis if available
+2. **Opt in**: `add_filter( 'all_sites_cron_use_redis_queue', '__return_true' );`
 3. **Set up worker**: Use cron, systemd, or WP-CLI to process the queue
 4. **Monitor**: Check queue length and logs regularly
 

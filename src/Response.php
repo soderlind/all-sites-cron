@@ -61,13 +61,16 @@ class Response {
 	 * @return void
 	 */
 	public static function close_connection_and_continue( \WP_REST_Response $response ): void {
+		$data = $response->get_data();
+		$body = is_string( $data ) ? $data : wp_json_encode( $data ); // GA mode bodies are plain text.
+
 		// FastCGI path (Nginx + PHP-FPM, etc.).
 		if ( function_exists( 'fastcgi_finish_request' ) ) {
 			status_header( $response->get_status() );
 			foreach ( $response->get_headers() as $header => $value ) {
 				header( sprintf( '%s: %s', $header, $value ) );
 			}
-			echo wp_json_encode( $response->get_data() );
+			echo $body; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 
 			fastcgi_finish_request();
 			return;
@@ -88,7 +91,7 @@ class Response {
 			header( 'Connection: close' );
 			header( 'Content-Encoding: none' );
 
-			echo wp_json_encode( $response->get_data() );
+			echo $body; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 
 			$size = ob_get_length();
 			header( 'Content-Length: ' . $size );
@@ -97,10 +100,6 @@ class Response {
 			if ( function_exists( 'flush' ) ) {
 				flush();
 			}
-		}
-
-		if ( function_exists( 'set_time_limit' ) ) {
-			@set_time_limit( 300 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 		}
 	}
 }

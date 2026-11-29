@@ -31,7 +31,7 @@ The plugin is organised as a thin orchestrator (`all-sites-cron.php`) backed by 
 
 | Class | Responsibility |
 |-------|---------------|
-| `Lock` | Atomic execution lock (`wp_cache_add` / `INSERT IGNORE`) |
+| `Lock` | Atomic, owner-aware execution lock (compare-and-swap row in the main site's options table) |
 | `Redis_Queue` | Redis job queue with connection lifecycle and retry tracking |
 | `Cron_Runner` | Batched `get_sites()` iteration and fire-and-forget `wp_remote_post` |
 | `Auth` | Optional shared-secret authentication (Bearer header / `?token=`) |
@@ -61,7 +61,7 @@ https://example.com/wp-json/all-sites-cron/v1/run?ga=1
 https://example.com/wp-json/all-sites-cron/v1/run?defer=1
 ```
 
-**🚀 Redis Queue Support**: If Redis is available, deferred mode automatically uses Redis for job queuing (more reliable and scalable). See [Redis Queue documentation](REDIS-QUEUE.md) or [Quick Start](REDIS-QUICK-START.md).
+**🚀 Redis Queue Support** (opt-in): deferred mode can hand runs to a Redis queue that a worker drains via `/process-queue`. Enable with `add_filter( 'all_sites_cron_use_redis_queue', '__return_true' );`. See [Redis Queue documentation](REDIS-QUEUE.md) or [Quick Start](REDIS-QUICK-START.md).
 
 Combine parameters (GitHub Actions + Deferred):
 
@@ -154,7 +154,7 @@ Below is a complete list of filters provided by the plugin (including Redis + le
 | [`all_sites_cron_number_of_sites`](all-sites-cron.php#L266) | int | `1000` | Max sites processed in one invocation | 1.0.7 (renamed 1.3.0) |
 | [`all_sites_cron_batch_size`](all-sites-cron.php#L265) | int | `50` | Sites processed per batch (memory control) | 1.3.0 |
 | [`all_sites_cron_request_timeout`](all-sites-cron.php#L264) | float | `0.01` | HTTP timeout per site cron dispatch (non-blocking) | 1.0.6 (renamed 1.3.0) |
-| [`all_sites_cron_use_redis_queue`](all-sites-cron.php#L150) | bool | `is_redis_available()` | Whether deferred mode should use Redis queuing | 1.5.0 |
+| [`all_sites_cron_use_redis_queue`](all-sites-cron.php#L150) | bool | `false` | Opt in to Redis queuing in deferred mode (requires a `/process-queue` worker) | 1.5.0 (opt-in since 2.3.0) |
 | [`all_sites_cron_redis_host`](all-sites-cron.php#L501) | string | `127.0.0.1` | Redis host for queue operations | 1.5.0 |
 | [`all_sites_cron_redis_port`](all-sites-cron.php#L502) | int | `6379` | Redis port | 1.5.0 |
 | [`all_sites_cron_redis_db`](all-sites-cron.php#L531) | int | `0` | Redis database index | 1.5.0 |
@@ -339,3 +339,13 @@ You should have received a copy of the GNU Lesser General Public License along w
 ### Migration Note
 
 The plugin was renamed from "DSS Cron" (slug: `dss-cron`) to "All Sites Cron" (slug: `all-sites-cron`). The old REST namespace `dss-cron/v1` is still registered for backward compatibility, but you should migrate your automation scripts to use `all-sites-cron/v1`. Legacy WordPress filters like `dss_cron_number_of_sites` continue to work; new code should use the `all_sites_cron_*` equivalents.
+
+## AI Contribution Attribution
+
+When AI tools contribute to development, add an `Assisted-by` trailer to the commit:
+
+```
+Assisted-by: AGENT_NAME:MODEL_VERSION [TOOL1] [TOOL2]
+```
+
+`AGENT_NAME` is the AI tool or framework, `MODEL_VERSION` the specific model, and the optional tools are specialized analysis tools (e.g. coccinelle, sparse, clang-tidy). Basic development tools (git, editors, compilers) are not listed.

@@ -232,7 +232,19 @@ if ( ! class_exists( 'wpdb' ) ) {
 		}
 
 		public function prepare( string $sql, ...$args ): string {
-			return $sql;
+			$args = ( 1 === count( $args ) && is_array( $args[0] ) ) ? $args[0] : $args;
+			return (string) preg_replace_callback(
+				'/%[sd]/',
+				static function ( array $m ) use ( &$args ) {
+					$arg = array_shift( $args );
+					return '%d' === $m[0] ? (string) (int) $arg : "'" . addslashes( (string) $arg ) . "'";
+				},
+				$sql
+			);
+		}
+
+		public function get_blog_prefix( ?int $blog_id = null ): string {
+			return ( $blog_id && $blog_id > 1 ) ? $this->prefix . $blog_id . '_' : $this->prefix;
 		}
 
 		/**

@@ -2,8 +2,8 @@
 Contributors: PerS
 Tags: cron, multisite, wp-cron,redis
 Requires at least: 6.7
-Tested up to: 7.0
-Stable tag: 2.2.1
+Tested up to: 7.2
+Stable tag: 2.3.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -37,7 +37,7 @@ Adding `?ga=1` to the URL outputs results in GitHub Actions compatible format:
 
 Deferred mode (`?defer=1`) returns HTTP 202 immediately and processes in background. Ideal for large networks (100+ sites) and GitHub Actions to prevent timeout errors. Works best with Nginx + PHP-FPM, Apache + mod_fcgid, and most modern hosting.
 
-**Redis Queue Support**: If Redis is available, deferred mode automatically queues jobs to Redis for more reliable and scalable background processing. Falls back to FastCGI method if Redis is not available. No configuration needed - it just works!
+**Redis Queue Support** (opt-in): deferred mode can queue jobs to Redis for a worker to process via `/process-queue`. Enable with `add_filter( 'all_sites_cron_use_redis_queue', '__return_true' );` once a worker is set up. Falls back to the FastCGI method if Redis is unavailable.
 
 **Authentication (v2.0.0)**: Optionally protect endpoints with a shared-secret token. Define `ALL_SITES_CRON_AUTH_TOKEN` in `wp-config.php` and pass the token via `Authorization: Bearer <token>` header or `?token=<token>` query parameter. See [Authentication docs](https://github.com/soderlind/all-sites-cron#-authentication-optional).
 
@@ -63,6 +63,16 @@ Plugin updates are handled automatically via GitHub. No need to manually downloa
 
 
 == Changelog ==
+
+= 2.3.0 =
+* Fix: per-site wp-cron was never triggered by the plugin. It sent `?doing_wp_cron=<key>` without storing the key in each site's `doing_cron` transient, so core's wp-cron.php exited early. Sites are now hit at plain `/wp-cron.php`
+* Fix: execution lock is now atomic and owner-aware (compare-and-swap row in the main site's options table). The previous wp_sitemeta INSERT IGNORE was not atomic (no unique key)
+* Fix: lock is released on fatal errors/timeouts and refreshed between batches; the run aborts if the lock is lost
+* Fix: PHP time limit raised to the lock timeout for all modes, so long runs are not killed partway through
+* Fix: `all_sites_cron_number_of_sites` is now an exact cap (could overshoot by up to one batch)
+* Fix: GA plain-text output in deferred mode is no longer JSON-encoded
+* Change: Redis queue is opt-in (`all_sites_cron_use_redis_queue` defaults to false); jobs are coalesced; the worker locks before popping so jobs are never lost or dropped
+* Change: rate-limit cooldown starts when a run is accepted (including when queued), not when it finishes
 
 = 2.2.1 =
 * Fix /process-queue returning HTTP 500 for partial failures (now 207)

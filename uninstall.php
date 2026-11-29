@@ -29,6 +29,9 @@ function all_sites_cron_uninstall_cleanup() {
 	delete_site_transient( 'all_sites_cron_last_run_ts' );
 	delete_site_transient( 'all_sites_cron_sites' );
 
+	// Remove the execution lock row (main site options table, since 2.3.0).
+	delete_blog_option( get_main_site_id(), 'all_sites_cron_lock' );
+
 	// Remove migration flag.
 	delete_site_option( 'all_sites_cron_migrated_legacy_transients' );
 

@@ -66,8 +66,12 @@ class Redis_Queue {
 	/**
 	 * Push a new job onto the queue.
 	 *
+	 * Jobs are coalesced: a run always covers every site, so if a job is
+	 * already pending no new one is added (prevents unbounded backlog when
+	 * triggers arrive faster than the worker drains them).
+	 *
 	 * @param int $timestamp The originating timestamp for the cron run.
-	 * @return bool True on success.
+	 * @return bool True when a job is pending after the call.
 	 */
 	public function push( int $timestamp ): bool {
 		$connection = $this->open();
@@ -76,6 +80,11 @@ class Redis_Queue {
 		}
 
 		try {
+			if ( (int) $connection[ 'redis' ]->lLen( $this->queue_key ) > 0 ) {
+				error_log( '[All Sites Cron] Job already pending in Redis — not queuing a duplicate.' );
+				return true;
+			}
+
 			$job_data = [
 				'timestamp' => $timestamp,
 				'queued_at' => time(),
@@ -145,9 +154,10 @@ class Redis_Queue {
 	}
 
 	/**
-	 * Re-push a job that could not be processed (e.g. lock held).
+	 * Re-push a job that could not be processed.
 	 *
-	 * Increments the retry counter. Returns false when max retries exceeded
+	 * No longer used by the worker (which now locks before popping), kept for
+	 * backward compatibility. Increments the retry counter. Returns false when max retries exceeded
 	 * (job is intentionally dropped).
 	 *
 	 * @param array $job_data The job array as returned by pop().

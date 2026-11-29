@@ -2,18 +2,24 @@
 
 ## What is it?
 
-When you use deferred mode (`?defer=1`), the plugin can now automatically queue jobs to Redis instead of processing them immediately. This makes it more reliable and scalable.
+When you use deferred mode (`?defer=1`), the plugin can queue jobs to Redis instead of processing them immediately. This makes it more reliable and scalable.
 
 ## Do I need Redis?
 
 **No!** Redis is completely optional. The plugin will:
-- ✅ Use Redis if it's available
+- ✅ Use Redis only when you opt in
 - ✅ Fall back to the FastCGI method if Redis is not available
 - ✅ Work exactly as before if you don't have Redis
 
 ## How do I enable it?
 
-**Nothing!** If Redis is installed and running, it's automatic.
+Set up a worker that calls `/process-queue` (see [REDIS-QUEUE.md](REDIS-QUEUE.md#worker-setup)), then opt in:
+
+```php
+add_filter( 'all_sites_cron_use_redis_queue', '__return_true' );
+```
+
+Without a worker, queued jobs never run — that's why it's opt-in.
 
 ## Quick Test
 
@@ -28,7 +34,7 @@ redis-cli ping
 curl "https://example.com/wp-json/all-sites-cron/v1/run?defer=1"
 ```
 
-If Redis is available, you'll see:
+If the queue is enabled and Redis is available, you'll see:
 ```json
 {
   "success": true,
@@ -66,11 +72,7 @@ add_filter( 'all_sites_cron_redis_host', fn() => 'redis.example.com' );
 add_filter( 'all_sites_cron_redis_port', fn() => 6379 );
 ```
 
-To disable Redis even if available:
-
-```php
-add_filter( 'all_sites_cron_use_redis_queue', '__return_false' );
-```
+To disable it again, remove the filter (or return `false`).
 
 ## More Information
 
