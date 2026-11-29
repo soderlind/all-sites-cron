@@ -1,6 +1,6 @@
 ## ⚙️ Changelog
 
-### Unreleased
+### 2.3.0 - 2026-11-29
 
 - **Fix**: Per-site wp-cron was never triggered by the plugin. It sent `?doing_wp_cron=<key>` without storing the key in each site's `doing_cron` transient, so core's `wp-cron.php` exited early (regression from 1.1.0). Sites are now hit at plain `/wp-cron.php`, and core takes its own per-site lock.
 - **Fix**: Execution lock is now atomic and owner-aware: a compare-and-swap row in the main site's options table (`option_name` is unique). The previous `wp_sitemeta` `INSERT IGNORE` was not atomic (no unique key), and `release()` could delete another process's lock.

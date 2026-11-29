@@ -3,7 +3,7 @@ Contributors: PerS
 Tags: cron, multisite, wp-cron,redis
 Requires at least: 6.7
 Tested up to: 7.2
-Stable tag: 2.2.1
+Stable tag: 2.3.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -64,7 +64,7 @@ Plugin updates are handled automatically via GitHub. No need to manually downloa
 
 == Changelog ==
 
-= Unreleased =
+= 2.3.0 =
 * Fix: per-site wp-cron was never triggered by the plugin. It sent `?doing_wp_cron=<key>` without storing the key in each site's `doing_cron` transient, so core's wp-cron.php exited early. Sites are now hit at plain `/wp-cron.php`
 * Fix: execution lock is now atomic and owner-aware (compare-and-swap row in the main site's options table). The previous wp_sitemeta INSERT IGNORE was not atomic (no unique key)
 * Fix: lock is released on fatal errors/timeouts and refreshed between batches; the run aborts if the lock is lost
