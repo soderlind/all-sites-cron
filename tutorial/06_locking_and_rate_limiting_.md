@@ -159,32 +159,30 @@ Let’s peek at the core concepts!
 
 ### Step 1: Try to Acquire the Lock
 
-```php
-function acquire_lock() {
-    // Check for an existing lock
-    $existing_lock = get_site_transient( 'all_sites_cron_lock' );
-    if ( $existing_lock ) {
-        // If lock is recent, block new job!
-        return new \WP_Error('locked', 'Another cron process is currently running.');
-    }
-    // Set the lock for this job
-    set_site_transient( 'all_sites_cron_lock', time(), 300 ); // lock lasts up to 5 minutes
-    return true;
-}
-```
-**Explanation:**  
-- If someone else holds the lock, you can’t start your job.
-- Otherwise, you claim the lock and begin.
-
-### Step 2: Release the Lock After You’re Done
+The lock lives in [`src/Lock.php`](../src/Lock.php). It is one row in the **main site's options table**, where `option_name` is unique, so the insert is atomic:
 
 ```php
-function release_lock() {
-    delete_site_transient( 'all_sites_cron_lock' );
-}
+$lock   = new Lock();
+$result = $lock->acquire(); // true, or WP_Error (409) when another run holds it
+
+// Under the hood:
+// INSERT IGNORE INTO wp_options (option_name, option_value) VALUES ('all_sites_cron_lock', '<token>|<time>')
+// If the row exists and is older than the timeout (5 min), it is taken over with a
+// compare-and-swap UPDATE ... WHERE option_value = '<old value>' — only one contender wins.
 ```
-**Explanation:**  
-- Unlocks the system so the *next* job can start.
+**Explanation:**
+- Each `Lock` instance has a random owner token, so it knows which lock is its own.
+- If someone else holds a fresh lock, you can't start your job.
+- During a run the lock is refreshed after every batch; if it was taken over, the run stops.
+
+### Step 2: Release the Lock After You're Done
+
+```php
+$lock->release(); // DELETE ... WHERE option_value = '<my token>|<time>'
+```
+**Explanation:**
+- Only the owner can release, so a slow run can't delete a lock that a newer run took over.
+- The release also runs from a shutdown handler, so a fatal error doesn't leave the lock stuck.
 
 ### Step 3: Check the Rate Limit
 

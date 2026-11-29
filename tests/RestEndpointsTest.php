@@ -30,6 +30,16 @@ class RestEndpointsTest extends TestCase {
 		$ref = new \ReflectionProperty( Redis_Queue::class, 'available_cache' );
 		$ref->setAccessible( true );
 		$ref->setValue( null, null );
+
+		$GLOBALS[ 'wpdb' ] = new FakeLockDb();
+		Functions\when( 'get_main_site_id' )->justReturn( 1 );
+		Functions\when( 'set_site_transient' )->justReturn( true );
+		Functions\when( 'delete_site_transient' )->justReturn( true );
+	}
+
+	protected function tearDown(): void {
+		unset( $GLOBALS[ 'wpdb' ] );
+		parent::tearDown();
 	}
 
 	// ------------------------------------------------------------------
@@ -68,12 +78,6 @@ class RestEndpointsTest extends TestCase {
 		Functions\when( 'is_multisite' )->justReturn( true );
 		Functions\when( 'get_site_transient' )->justReturn( false ); // No previous run.
 
-		// Lock (object-cache path).
-		Functions\when( 'wp_cache_add_global_groups' )->justReturn( null );
-		Functions\when( 'wp_using_ext_object_cache' )->justReturn( true );
-		Functions\when( 'wp_cache_add' )->justReturn( true );
-		Functions\when( 'wp_cache_delete' )->justReturn( true );
-
 		// Cron runner — one site returned.
 		$site = new class () {
 			public function __get( string $name ) {
@@ -83,7 +87,6 @@ class RestEndpointsTest extends TestCase {
 		Functions\when( 'get_sites' )->justReturn( [ $site ] );
 		Functions\when( 'wp_remote_post' )->justReturn( [] );
 		Functions\when( 'home_url' )->justReturn( 'https://example.com/' );
-		Functions\when( 'set_site_transient' )->justReturn( true );
 
 		$request  = new \WP_REST_Request( 'GET', '/all-sites-cron/v1/run' );
 		$response = rest_run( $request );
@@ -94,6 +97,7 @@ class RestEndpointsTest extends TestCase {
 		$data = $response->get_data();
 		$this->assertTrue( $data[ 'success' ] );
 		$this->assertGreaterThanOrEqual( 1, $data[ 'count' ] );
+		$this->assertNull( $GLOBALS[ 'wpdb' ]->row, 'Lock must be released after the run.' );
 	}
 
 	// ------------------------------------------------------------------
@@ -104,16 +108,30 @@ class RestEndpointsTest extends TestCase {
 		Functions\when( 'is_multisite' )->justReturn( true );
 		Functions\when( 'get_site_transient' )->justReturn( false ); // Not rate-limited.
 
-		// Lock fails.
-		Functions\when( 'wp_cache_add_global_groups' )->justReturn( null );
-		Functions\when( 'wp_using_ext_object_cache' )->justReturn( true );
-		Functions\when( 'wp_cache_add' )->justReturn( false ); // Lock held.
-		Functions\when( 'wp_cache_get' )->justReturn( time() ); // Recent, not stale.
+		$GLOBALS[ 'wpdb' ]->row = 'other|' . time(); // Fresh lock held by someone else.
 
 		$request  = new \WP_REST_Request( 'GET', '/all-sites-cron/v1/run' );
 		$response = rest_run( $request );
 
 		$this->assertInstanceOf( \WP_REST_Response::class, $response );
 		$this->assertSame( 409, $response->get_status() );
+	}
+
+	// ------------------------------------------------------------------
+	// Queue worker: lock before pop, so a busy lock never consumes a job.
+	// ------------------------------------------------------------------
+
+	public function test_process_queue_leaves_job_queued_when_locked(): void {
+		Functions\when( 'is_multisite' )->justReturn( true );
+		$GLOBALS[ 'wpdb' ]->row = 'other|' . time();
+
+		$ref = new \ReflectionProperty( Redis_Queue::class, 'available_cache' );
+		$ref->setValue( null, true );
+		Functions\expect( 'wp_cache_get_redis_instance' )->never();
+
+		$response = rest_process_queue();
+
+		$this->assertSame( 409, $response->get_status() );
+		$this->assertTrue( $response->get_data()[ 'retry' ] );
 	}
 }

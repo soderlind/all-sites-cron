@@ -193,10 +193,10 @@ add_filter( 'all_sites_cron_redis_host', fn() => 'redis.example.com' );
 add_filter( 'all_sites_cron_redis_port', fn() => 6379 );
 ```
 
-To **disable** Redis queue (even if available):
+The Redis queue is **opt-in** (since 2.3.0). Enable it once a worker is set up:
 
 ```php
-add_filter( 'all_sites_cron_use_redis_queue', '__return_false' );
+add_filter( 'all_sites_cron_use_redis_queue', '__return_true' );
 ```
 
 ---
@@ -207,7 +207,7 @@ No problem!
 - The plugin **automatically falls back** to the normal background processing mode.
 - Everything works as described in [Deferred & Background Processing](03_deferred___background_processing_.md).
 
-You **only** get Redis queuing if Redis is installed **and** working.
+You **only** get Redis queuing if you opt in **and** Redis is installed and working.
 
 ---
 
@@ -216,11 +216,11 @@ You **only** get Redis queuing if Redis is installed **and** working.
 Here’s what happens under the hood:
 
 1. You call `/run?defer=1`.
-2. Plugin checks if Redis is available.
+2. Plugin checks if the Redis queue is enabled and Redis is available.
 3. **If yes:** Pushes a small job record into a Redis list (`all_sites_cron:jobs`).
 4. **If no:** Does the regular "background" method.
 5. When your worker calls `/process-queue`:
-   - It pops (removes) a job from the Redis list.
+   - It acquires the lock first (busy lock → 409, job stays queued), then pops a job.
    - Runs the cron job for all sites (as described in [REST API Endpoint](01_rest_api_endpoint_.md)).
    - Returns success or error.
 
@@ -229,16 +229,16 @@ Here’s what happens under the hood:
 ### Checking for Redis and Queuing a Job
 
 ```php
-$use_redis = apply_filters( 'all_sites_cron_use_redis_queue', is_redis_available() );
-if ( $use_redis ) {
+$use_redis = apply_filters( 'all_sites_cron_use_redis_queue', false );
+if ( $use_redis && $redis_queue->is_available() ) {
     queue_to_redis( $now_gmt );
     // Respond instantly: job is queued
 }
 ```
 
 Explained:
-- Checks if the Redis PHP extension and connection are OK.
-- Uses Redis if available, otherwise automatically uses the regular method.
+- Only when opted in, checks if the Redis PHP extension and connection are OK.
+- Falls back to the regular method otherwise.
 
 ### The Redis Queue Worker
 

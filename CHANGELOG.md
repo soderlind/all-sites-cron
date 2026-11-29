@@ -1,5 +1,17 @@
 ## ⚙️ Changelog
 
+### Unreleased
+
+- **Fix**: Per-site wp-cron was never triggered by the plugin. It sent `?doing_wp_cron=<key>` without storing the key in each site's `doing_cron` transient, so core's `wp-cron.php` exited early (regression from 1.1.0). Sites are now hit at plain `/wp-cron.php`, and core takes its own per-site lock.
+- **Fix**: Execution lock is now atomic and owner-aware: a compare-and-swap row in the main site's options table (`option_name` is unique). The previous `wp_sitemeta` `INSERT IGNORE` was not atomic (no unique key), and `release()` could delete another process's lock.
+- **Fix**: Lock is released from a shutdown handler (fatal errors/timeouts no longer leave it stuck) and refreshed between batches; the run aborts with `LOCK_LOST` if the lock was taken over.
+- **Fix**: PHP time limit is raised to the lock timeout in all modes (it was only raised for the mod_php deferred fallback).
+- **Fix**: `all_sites_cron_number_of_sites` is now an exact cap (it could overshoot by up to one batch).
+- **Fix**: GitHub Actions plain-text output in deferred mode is no longer JSON-encoded.
+- **Change**: Redis queue is opt-in — `all_sites_cron_use_redis_queue` defaults to `false`. Without a `/process-queue` worker, auto-enabled queuing meant cron never ran.
+- **Change**: Redis jobs are coalesced (at most one pending). The worker acquires the lock *before* popping, so a busy lock leaves the job queued instead of re-queuing it and eventually dropping it.
+- **Change**: Rate-limit cooldown starts when a run is accepted (including when it's queued), not when it finishes.
+
 ### 2.2.1 - 2026-07-23
 
 - Fix `/process-queue` returning HTTP 500 for partial failures (now 207).

@@ -176,14 +176,25 @@ function rest_run( \WP_REST_Request $request ): \WP_REST_Response|\WP_Error {
 
 	// Deferred mode: respond immediately, process in background.
 	if ( $defer_mode ) {
-		$redis_queue = new Redis_Queue();
-		$use_redis   = apply_filters( 'all_sites_cron_use_redis_queue', $redis_queue->is_available() );
+		/**
+		 * Whether deferred mode should hand the run to the Redis queue.
+		 *
+		 * Opt-in: queued jobs only run when something calls /process-queue,
+		 * so enabling this without a worker means cron never runs.
+		 *
+		 * @since 1.5.0
+		 * @since 2.3.0 Defaults to false (was: Redis availability).
+		 * @param bool $use_redis Default false.
+		 */
+		$use_redis   = (bool) apply_filters( 'all_sites_cron_use_redis_queue', false );
+		$redis_queue = $use_redis ? new Redis_Queue() : null;
 
-		if ( $use_redis ) {
+		if ( $redis_queue && $redis_queue->is_available() ) {
 			$queued = $redis_queue->push( $now_gmt );
 
 			if ( $queued ) {
-				// Release lock — the worker will re-acquire when it processes.
+				// Claim the rate-limit slot now; the worker re-acquires the lock.
+				mark_run_started();
 				$lock->release();
 
 				$extra_data = $ga_mode ? [] : [
@@ -203,6 +214,8 @@ function rest_run( \WP_REST_Request $request ): \WP_REST_Response|\WP_Error {
 
 			// Redis queue failed — fall through to FastCGI method.
 			error_log( '[All Sites Cron] Redis queue failed, falling back to FastCGI method' );
+		} elseif ( $redis_queue ) {
+			error_log( '[All Sites Cron] Redis queue enabled but Redis is unavailable, falling back to FastCGI method' );
 		}
 
 		// Fallback to FastCGI / connection-close method.
@@ -263,8 +276,8 @@ function rest_run( \WP_REST_Request $request ): \WP_REST_Response|\WP_Error {
 /**
  * REST callback handler for processing the Redis queue.
  *
- * Pops one job, acquires the lock, and runs cron. If the lock is held the
- * job is pushed back onto the queue so it isn't lost.
+ * Acquires the lock first, then pops one job and runs cron. If the lock is
+ * held the job stays in the queue untouched, so it can't be lost or dropped.
  *
  * @return \WP_REST_Response
  */
@@ -285,28 +298,26 @@ function rest_process_queue(): \WP_REST_Response {
 		], 503 );
 	}
 
+	$lock        = new Lock();
+	$lock_result = $lock->acquire();
+
+	if ( is_wp_error( $lock_result ) ) {
+		return new \WP_REST_Response( [
+			'success' => false,
+			'message' => __( 'Lock held — job left in queue for later processing.', 'all-sites-cron' ),
+			'retry'   => true,
+		], 409 );
+	}
+
 	$job = $redis_queue->pop();
 
 	if ( null === $job ) {
+		$lock->release();
 		return new \WP_REST_Response( [
 			'success' => true,
 			'message' => 'No jobs in queue',
 			'count'   => 0,
 		], 200 );
-	}
-
-	// Acquire lock before executing. If we can't, re-queue the job.
-	$lock        = new Lock();
-	$lock_result = $lock->acquire();
-
-	if ( is_wp_error( $lock_result ) ) {
-		$redis_queue->repush( $job );
-
-		return new \WP_REST_Response( [
-			'success' => false,
-			'message' => __( 'Lock held — job re-queued for later processing.', 'all-sites-cron' ),
-			'retry'   => true,
-		], 409 );
 	}
 
 	$runner = new Cron_Runner();
@@ -369,6 +380,27 @@ function check_rate_limit() {
 	return true;
 }
 
+/**
+ * Record that a run was accepted, starting the rate-limit cooldown.
+ *
+ * @return void
+ */
+function mark_run_started(): void {
+	$cooldown = (int) get_filter( 'all_sites_cron_rate_limit_seconds', 'dss_cron_rate_limit_seconds', ALL_SITES_CRON_DEFAULT_COOLDOWN );
+	if ( $cooldown > 0 ) {
+		set_site_transient( 'all_sites_cron_last_run_ts', time(), $cooldown );
+	}
+}
+
+/**
+ * Clear the rate-limit marker (e.g. when a run processed no sites).
+ *
+ * @return void
+ */
+function clear_run_marker(): void {
+	delete_site_transient( 'all_sites_cron_last_run_ts' );
+}
+
 // ---------------------------------------------------------------------------
 // Backward-compat wrapper functions (delegate to new classes)
 // ---------------------------------------------------------------------------
@@ -384,13 +416,13 @@ function acquire_lock() {
 }
 
 /**
- * Release execution lock.
+ * Release execution lock (regardless of owner).
  *
- * @deprecated 2.0.0 Use Lock::release() directly.
+ * @deprecated 2.0.0 Use Lock::release() on the instance that acquired it.
  * @return void
  */
 function release_lock(): void {
-	( new Lock() )->release();
+	( new Lock() )->force_release();
 }
 
 /**
@@ -483,10 +515,7 @@ function activation(): void {
 	if ( ! is_multisite() ) {
 		return;
 	}
-	$lock = new Lock();
-	$lock->release();
-	delete_site_transient( 'all_sites_cron_last_run_ts' );
-	delete_site_transient( 'all_sites_cron_sites' );
+	reset_state();
 }
 
 /**
@@ -496,10 +525,23 @@ function deactivation(): void {
 	if ( ! is_multisite() ) {
 		return;
 	}
-	$lock = new Lock();
-	$lock->release();
-	delete_site_transient( 'all_sites_cron_last_run_ts' );
+	reset_state();
+}
+
+/**
+ * Reset all runtime state: lock, rate-limit marker, and pre-2.3 lock storage.
+ *
+ * @return void
+ */
+function reset_state(): void {
+	( new Lock() )->force_release();
+	clear_run_marker();
 	delete_site_transient( 'all_sites_cron_sites' );
+
+	// Pre-2.3 lock locations (object cache key, sitemeta transient + bogus timeout row).
+	wp_cache_delete( 'all_sites_cron_lock', 'all_sites_cron' );
+	delete_site_transient( 'all_sites_cron_lock' );
+	delete_site_transient( 'all_sites_cron_lock_timeout' );
 }
 
 /**

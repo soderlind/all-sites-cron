@@ -18,9 +18,16 @@ class Cron_Runner {
 	 *
 	 * Uses batched get_sites() queries to keep memory usage bounded.
 	 *
+	 * Each site is hit at `/wp-cron.php` WITHOUT a `doing_wp_cron` key, so
+	 * core's wp-cron.php takes its own per-site lock. Passing a key would
+	 * require first storing it in that site's `doing_cron` transient (as
+	 * spawn_cron() does); otherwise wp-cron.php exits without running events.
+	 *
+	 * @param Lock|null $lock Optional held lock; refreshed after every batch and
+	 *                        the run is aborted if ownership is lost.
 	 * @return array{success: bool, message: string, count: int, errors?: int, error_code?: string}
 	 */
-	public function run_all_sites(): array {
+	public function run_all_sites( ?Lock $lock = null ): array {
 		if ( ! is_multisite() ) {
 			return [
 				'success' => false,
@@ -29,23 +36,24 @@ class Cron_Runner {
 			];
 		}
 
-		$errors        = [];
-		$total_count   = 0;
-		$doing_wp_cron = sprintf( '%.22F', microtime( true ) );
-		$timeout       = get_filter( 'all_sites_cron_request_timeout', 'dss_cron_request_timeout', ALL_SITES_CRON_DEFAULT_TIMEOUT );
-		$batch_size    = (int) apply_filters( 'all_sites_cron_batch_size', ALL_SITES_CRON_DEFAULT_BATCH_SIZE );
-		$max_sites     = (int) get_filter( 'all_sites_cron_number_of_sites', 'dss_cron_number_of_sites', ALL_SITES_CRON_DEFAULT_MAX_SITES );
-		$ssl_verify    = (bool) apply_filters( 'https_local_ssl_verify', false );
-		$user_agent    = 'All Sites Cron; ' . home_url( '/' );
-		$offset        = 0;
+		$errors      = [];
+		$total_count = 0;
+		$lock_lost   = false;
+		$timeout     = get_filter( 'all_sites_cron_request_timeout', 'dss_cron_request_timeout', ALL_SITES_CRON_DEFAULT_TIMEOUT );
+		$batch_size  = max( 1, (int) apply_filters( 'all_sites_cron_batch_size', ALL_SITES_CRON_DEFAULT_BATCH_SIZE ) );
+		$max_sites   = (int) get_filter( 'all_sites_cron_number_of_sites', 'dss_cron_number_of_sites', ALL_SITES_CRON_DEFAULT_MAX_SITES );
+		$ssl_verify  = (bool) apply_filters( 'https_local_ssl_verify', false );
+		$user_agent  = 'All Sites Cron; ' . home_url( '/' );
+		$offset      = 0;
 
-		do {
-			$sites = get_sites( [
+		while ( $total_count < $max_sites ) {
+			$number = min( $batch_size, $max_sites - $total_count );
+			$sites  = get_sites( [
 				'public'   => 1,
 				'archived' => 0,
 				'deleted'  => 0,
 				'spam'     => 0,
-				'number'   => $batch_size,
+				'number'   => $number,
 				'offset'   => $offset,
 			] );
 
@@ -54,8 +62,8 @@ class Cron_Runner {
 			}
 
 			foreach ( $sites as $site ) {
-				$url      = $site->siteurl;
-				$cron_url = $url . '/wp-cron.php?doing_wp_cron=' . $doing_wp_cron;
+				$url      = rtrim( (string) $site->siteurl, '/' );
+				$cron_url = $url . '/wp-cron.php';
 				$response = wp_remote_post( $cron_url, [
 					'timeout'    => $timeout,
 					'blocking'   => false,
@@ -77,12 +85,31 @@ class Cron_Runner {
 				$total_count++;
 			}
 
-			$offset += $batch_size;
+			$offset += $number;
 
-			if ( $total_count >= $max_sites ) {
+			if ( count( $sites ) < $number ) {
 				break;
 			}
-		} while ( count( $sites ) === $batch_size );
+
+			if ( $lock && ! $lock->refresh() ) {
+				$lock_lost = true;
+				error_log( '[All Sites Cron] Lock lost during run — aborting to avoid overlapping runs.' );
+				break;
+			}
+		}
+
+		if ( $lock_lost ) {
+			return [
+				'success'    => false,
+				'message'    => sprintf(
+					/* translators: %d: number of sites processed before aborting */
+					__( 'Aborted after %d sites: execution lock was lost', 'all-sites-cron' ),
+					$total_count
+				),
+				'count'      => $total_count,
+				'error_code' => 'LOCK_LOST',
+			];
+		}
 
 		if ( 0 === $total_count ) {
 			return [
@@ -115,29 +142,33 @@ class Cron_Runner {
 	}
 
 	/**
-	 * Execute cron on all sites and handle cleanup (lock release, transient update).
+	 * Execute cron on all sites and handle cleanup (lock release, rate-limit marker).
 	 *
-	 * @param int  $timestamp Current GMT timestamp.
-	 * @param Lock $lock      Lock instance to release in the finally block.
+	 * Lifecycle: lock held → mark run started (rate limit) → dispatch →
+	 * clear marker if nothing was processed → release lock. The lock is also
+	 * released from a shutdown handler, so a fatal error or max_execution_time
+	 * doesn't leave it stuck until it goes stale.
+	 *
+	 * @param int  $timestamp GMT timestamp of the originating request (used for logging only).
+	 * @param Lock $lock      Held lock instance; always released before returning.
 	 * @return array Execution result.
 	 */
 	public function execute_and_cleanup( int $timestamp, Lock $lock ): array {
-		$cooldown = (int) get_filter(
-			'all_sites_cron_rate_limit_seconds',
-			'dss_cron_rate_limit_seconds',
-			ALL_SITES_CRON_DEFAULT_COOLDOWN
-		);
+		register_shutdown_function( [ $lock, 'release' ] );
+
+		// Give the run as long as the lock lives, and no longer.
+		if ( function_exists( 'set_time_limit' ) ) {
+			@set_time_limit( (int) ALL_SITES_CRON_LOCK_TIMEOUT ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		}
 
 		try {
-			$result = $this->run_all_sites();
+			mark_run_started();
 
-			// Only set rate-limit transient when at least some sites were processed.
-			if ( ! empty( $result[ 'count' ] ) ) {
-				set_site_transient(
-					'all_sites_cron_last_run_ts',
-					$timestamp,
-					$cooldown > 0 ? $cooldown : ALL_SITES_CRON_DEFAULT_COOLDOWN
-				);
+			$result = $this->run_all_sites( $lock );
+
+			// Nothing processed: don't penalise an immediate retry.
+			if ( empty( $result[ 'count' ] ) ) {
+				clear_run_marker();
 			}
 
 			if ( empty( $result[ 'success' ] ) && ! empty( $result[ 'message' ] ) ) {
@@ -149,11 +180,11 @@ class Cron_Runner {
 				$log_message = $errors > 0
 					? sprintf( 'Execution completed: %d sites processed (%d errors)', $count, $errors )
 					: sprintf( 'Execution completed: %d sites processed', $count );
-				error_log( sprintf( '[All Sites Cron] %s', $log_message ) );
+				error_log( sprintf( '[All Sites Cron] %s (requested %s UTC)', $log_message, gmdate( 'Y-m-d H:i:s', $timestamp ) ) );
 			}
 
 			return $result;
-		} catch (\Exception $e) {
+		} catch ( \Throwable $e ) {
 			$error_code = 'EXCEPTION_' . $e->getCode();
 			error_log( sprintf( '[All Sites Cron] Exception (Code: %s): %s', $error_code, $e->getMessage() ) );
 			return [
